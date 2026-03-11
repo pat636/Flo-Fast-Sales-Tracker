@@ -1,0 +1,572 @@
+=== FILE STRUCTURE ===
+
+sales-tracker/
+├── index.html
+├── package.json
+├── vite.config.js
+├── src/
+│   ├── main.jsx
+│   ├── App.jsx          ← full tracker logic (see below)
+│   ├── Login.jsx
+│   └── supabase.js
+
+
+======================
+FILE: index.html
+======================
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sales Tracker</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+
+
+======================
+FILE: package.json
+======================
+{
+  "name": "sales-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.39.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.2.0",
+    "autoprefixer": "^10.4.17",
+    "postcss": "^8.4.33",
+    "tailwindcss": "^3.4.1",
+    "vite": "^5.0.8"
+  }
+}
+
+
+======================
+FILE: vite.config.js
+======================
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+})
+
+
+======================
+FILE: src/supabase.js
+======================
+import { createClient } from '@supabase/supabase-js'
+
+const url = import.meta.env.VITE_SUPABASE_URL
+const key = import.meta.env.VITE_SUPABASE_KEY
+
+export const supabase = createClient(url, key)
+
+
+======================
+FILE: src/main.jsx
+======================
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import App from './App.jsx'
+import './index.css'
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+)
+
+
+======================
+FILE: src/index.css
+======================
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #030712;
+  color: #f9fafb;
+}
+
+
+======================
+FILE: tailwind.config.js
+======================
+export default {
+  content: ['./index.html', './src/**/*.{js,jsx}'],
+  theme: { extend: {} },
+  plugins: [],
+}
+
+
+======================
+FILE: postcss.config.js
+======================
+export default {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+}
+
+
+======================
+FILE: src/Login.jsx
+======================
+import { useState } from 'react'
+
+export default function Login({ onSuccess }) {
+  const [pw, setPw] = useState('')
+  const [err, setErr] = useState(false)
+
+  const submit = () => {
+    if (pw === import.meta.env.VITE_APP_PASSWORD) {
+      sessionStorage.setItem('auth', 'true')
+      onSuccess()
+    } else {
+      setErr(true)
+      setPw('')
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-950">
+      <div className="bg-gray-900 border border-gray-700 rounded-xl p-8 w-80 shadow-xl">
+        <h1 className="text-xl font-bold text-white mb-1">Sales Tracker</h1>
+        <p className="text-sm text-gray-400 mb-6">Enter your password to continue</p>
+        <input
+          type="password"
+          className="w-full bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 mb-3"
+          placeholder="Password"
+          value={pw}
+          onChange={e => { setPw(e.target.value); setErr(false) }}
+          onKeyDown={e => e.key === 'Enter' && submit()}
+          autoFocus
+        />
+        {err && <p className="text-red-400 text-xs mb-3">Incorrect password</p>}
+        <button
+          onClick={submit}
+          className="w-full bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium py-2 rounded transition-colors"
+        >
+          Sign In
+        </button>
+      </div>
+    </div>
+  )
+}
+
+
+======================
+FILE: src/App.jsx
+======================
+import { useState, useEffect, useCallback } from 'react'
+import { supabase } from './supabase'
+import Login from './Login'
+
+const CHANNELS = ['Google', 'Facebook', 'Amazon']
+const EMAIL_CHANNELS = ['Email/SMS']
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const WEEKS = [1, 2, 3, 4]
+
+function emptyDay() {
+  const ch = {}
+  CHANNELS.forEach(c => { ch[c] = { spend: '', conv: '', rev: '' } })
+  EMAIL_CHANNELS.forEach(c => { ch[c] = { conv: '', rev: '' } })
+  return { sot: { conv: '', rev: '' }, channels: ch }
+}
+
+function initData() {
+  const d = {}
+  WEEKS.forEach(w => {
+    d[w] = {}
+    DAYS.forEach(day => { d[w][day] = emptyDay() })
+  })
+  return d
+}
+
+const fmt = (n, dec = 0) => isNaN(n) || n === '' ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+const fmtD = n => isNaN(n) || n === '' ? '—' : '$' + fmt(n, 2)
+const fmtP = n => isNaN(n) || n === '' ? '—' : fmt(n, 1) + '%'
+
+function calcSot(sot) {
+  const conv = parseFloat(sot.conv) || 0
+  const rev = parseFloat(sot.rev) || 0
+  const aov = conv > 0 ? rev / conv : NaN
+  return { conv, rev, aov }
+}
+
+function calcChannel(ch) {
+  const spend = parseFloat(ch.spend) || 0
+  const conv = parseFloat(ch.conv) || 0
+  const rev = parseFloat(ch.rev) || 0
+  const cpa = conv > 0 ? spend / conv : NaN
+  const profit = rev - spend
+  const roas = spend > 0 ? rev / spend : NaN
+  const aov = conv > 0 ? rev / conv : NaN
+  return { spend, conv, rev, cpa, profit, roas, aov }
+}
+
+function calcEmail(ch) {
+  return { conv: parseFloat(ch.conv) || 0, rev: parseFloat(ch.rev) || 0 }
+}
+
+function sumDays(data, week, days) {
+  let totSot = { conv: 0, rev: 0 }
+  let totCh = {}
+  CHANNELS.forEach(c => { totCh[c] = { spend: 0, conv: 0, rev: 0 } })
+  let totEmail = {}
+  EMAIL_CHANNELS.forEach(c => { totEmail[c] = { conv: 0, rev: 0 } })
+
+  days.forEach(day => {
+    const d = data[week][day]
+    const s = calcSot(d.sot)
+    totSot.conv += s.conv
+    totSot.rev += s.rev
+    CHANNELS.forEach(c => {
+      const cc = calcChannel(d.channels[c])
+      totCh[c].spend += cc.spend
+      totCh[c].conv += cc.conv
+      totCh[c].rev += cc.rev
+    })
+    EMAIL_CHANNELS.forEach(c => {
+      const ec = calcEmail(d.channels[c])
+      totEmail[c].conv += ec.conv
+      totEmail[c].rev += ec.rev
+    })
+  })
+
+  const chCalc = {}
+  CHANNELS.forEach(c => { chCalc[c] = calcChannel(totCh[c]) })
+  const emailCalc = {}
+  EMAIL_CHANNELS.forEach(c => { emailCalc[c] = calcEmail(totEmail[c]) })
+
+  const summarySpend = CHANNELS.reduce((a, c) => a + chCalc[c].spend, 0)
+  const summaryConv = CHANNELS.reduce((a, c) => a + chCalc[c].conv, 0)
+  const summaryRev = CHANNELS.reduce((a, c) => a + chCalc[c].rev, 0)
+  const summaryProfit = summaryRev - summarySpend
+  const summaryCpa = summaryConv > 0 ? summarySpend / summaryConv : NaN
+  const summaryRoas = summarySpend > 0 ? summaryRev / summarySpend : NaN
+  const summaryAov = summaryConv > 0 ? summaryRev / summaryConv : NaN
+  const sotRoas = summarySpend > 0 ? totSot.rev / summarySpend : NaN
+  const sotProfit = totSot.rev - summarySpend
+  const sotAov = totSot.conv > 0 ? totSot.rev / totSot.conv : NaN
+
+  return { totSot: { ...totSot, aov: sotAov, profit: sotProfit, roas: sotRoas }, chCalc, emailCalc, summarySpend, summaryConv, summaryRev, summaryProfit, summaryCpa, summaryRoas, summaryAov }
+}
+
+function sumAllWeeks(data) {
+  let all = { sot: { conv: 0, rev: 0 }, ch: {}, email: {} }
+  CHANNELS.forEach(c => { all.ch[c] = { spend: 0, conv: 0, rev: 0 } })
+  EMAIL_CHANNELS.forEach(c => { all.email[c] = { conv: 0, rev: 0 } })
+  WEEKS.forEach(w => {
+    DAYS.forEach(day => {
+      const d = data[w][day]
+      const s = calcSot(d.sot)
+      all.sot.conv += s.conv
+      all.sot.rev += s.rev
+      CHANNELS.forEach(c => {
+        const cc = calcChannel(d.channels[c])
+        all.ch[c].spend += cc.spend
+        all.ch[c].conv += cc.conv
+        all.ch[c].rev += cc.rev
+      })
+      EMAIL_CHANNELS.forEach(c => {
+        const ec = calcEmail(d.channels[c])
+        all.email[c].conv += ec.conv
+        all.email[c].rev += ec.rev
+      })
+    })
+  })
+
+  const chCalc = {}
+  CHANNELS.forEach(c => { chCalc[c] = calcChannel(all.ch[c]) })
+  const emailCalc = {}
+  EMAIL_CHANNELS.forEach(c => { emailCalc[c] = calcEmail(all.email[c]) })
+
+  const summarySpend = CHANNELS.reduce((a, c) => a + chCalc[c].spend, 0)
+  const summaryConv = CHANNELS.reduce((a, c) => a + chCalc[c].conv, 0)
+  const summaryRev = CHANNELS.reduce((a, c) => a + chCalc[c].rev, 0)
+  const summaryProfit = summaryRev - summarySpend
+  const summaryCpa = summaryConv > 0 ? summarySpend / summaryConv : NaN
+  const summaryRoas = summarySpend > 0 ? summaryRev / summarySpend : NaN
+  const summaryAov = summaryConv > 0 ? summaryRev / summaryConv : NaN
+  const sotRoas = summarySpend > 0 ? all.sot.rev / summarySpend : NaN
+  const sotProfit = all.sot.rev - summarySpend
+  const sotAov = all.sot.conv > 0 ? all.sot.rev / all.sot.conv : NaN
+
+  return { totSot: { ...all.sot, aov: sotAov, profit: sotProfit, roas: sotRoas }, chCalc, emailCalc, summarySpend, summaryConv, summaryRev, summaryProfit, summaryCpa, summaryRoas, summaryAov }
+}
+
+const inputCls = 'w-full bg-transparent border border-transparent focus:border-blue-400 focus:outline-none text-right px-1 py-0.5 rounded text-xs'
+
+const colors = {
+  sot: 'bg-slate-800', sotHeader: 'bg-slate-700',
+  summary: 'bg-indigo-950', summaryHeader: 'bg-indigo-900',
+  google: 'bg-emerald-950', googleHeader: 'bg-emerald-900',
+  facebook: 'bg-blue-950', facebookHeader: 'bg-blue-900',
+  amazon: 'bg-amber-950', amazonHeader: 'bg-amber-900',
+  email: 'bg-purple-950', emailHeader: 'bg-purple-900',
+  weekTotal: 'bg-gray-900 font-semibold',
+  monthTotal: 'bg-gray-800 font-bold',
+}
+
+const chColor = { Google: 'google', Facebook: 'facebook', Amazon: 'amazon' }
+
+export default function App() {
+  const [authed, setAuthed] = useState(() => sessionStorage.getItem('auth') === 'true')
+  const [data, setData] = useState(initData)
+  const [activeWeek, setActiveWeek] = useState(1)
+  const [saving, setSaving] = useState(false)
+  const [lastSaved, setLastSaved] = useState(null)
+
+  // Load data from Supabase on mount
+  useEffect(() => {
+    if (!authed) return
+    supabase.from('tracker_data').select('data').eq('id', 'main').single()
+      .then(({ data: row }) => {
+        if (row?.data && Object.keys(row.data).length > 0) setData(row.data)
+      })
+  }, [authed])
+
+  // Auto-save with debounce
+  useEffect(() => {
+    if (!authed) return
+    const timer = setTimeout(async () => {
+      setSaving(true)
+      await supabase.from('tracker_data').upsert({ id: 'main', data, updated_at: new Date().toISOString() })
+      setSaving(false)
+      setLastSaved(new Date().toLocaleTimeString())
+    }, 1500)
+    return () => clearTimeout(timer)
+  }, [data, authed])
+
+  const update = useCallback((week, day, section, field, val) => {
+    setData(prev => {
+      const next = JSON.parse(JSON.stringify(prev))
+      if (section === 'sot') next[week][day].sot[field] = val
+      else next[week][day].channels[section][field] = val
+      return next
+    })
+  }, [])
+
+  if (!authed) return <Login onSuccess={() => setAuthed(true)} />
+
+  const monthly = sumAllWeeks(data)
+  const weekly = sumDays(data, activeWeek, DAYS)
+  const totalEmailRev = ec => EMAIL_CHANNELS.reduce((a, c) => a + ec[c].rev, 0)
+
+  function DayRow({ week, day }) {
+    const d = data[week][day]
+    const sot = calcSot(d.sot)
+    const chCalc = {}
+    CHANNELS.forEach(c => { chCalc[c] = calcChannel(d.channels[c]) })
+    const emailCalc = {}
+    EMAIL_CHANNELS.forEach(c => { emailCalc[c] = calcEmail(d.channels[c]) })
+
+    const summarySpend = CHANNELS.reduce((a, c) => a + chCalc[c].spend, 0)
+    const summaryConv = CHANNELS.reduce((a, c) => a + chCalc[c].conv, 0)
+    const summaryRev = CHANNELS.reduce((a, c) => a + chCalc[c].rev, 0)
+    const summaryProfit = summaryRev - summarySpend
+    const summaryCpa = summaryConv > 0 ? summarySpend / summaryConv : NaN
+    const summaryRoas = summarySpend > 0 ? summaryRev / summarySpend : NaN
+    const summaryAov = summaryConv > 0 ? summaryRev / summaryConv : NaN
+    const sotRoas = summarySpend > 0 ? sot.rev / summarySpend : NaN
+    const sotProfit = sot.rev - summarySpend
+    const allRev = summaryRev + totalEmailRev(emailCalc)
+
+    const inp = (section, field, placeholder) => (
+      <input className={inputCls} value={section === 'sot' ? d.sot[field] : d.channels[section][field]}
+        placeholder={placeholder} onChange={e => update(week, day, section, field, e.target.value)} />
+    )
+
+    return (
+      <tr className="border-b border-gray-700 hover:brightness-110">
+        <td className={`px-2 py-1 text-xs font-medium sticky left-0 z-10 ${colors.sot} border-r border-gray-600`}>{day}</td>
+        <td className={`px-1 ${colors.sot}`}>{inp('sot','conv','0')}</td>
+        <td className={`px-1 ${colors.sot}`}>{inp('sot','rev','0.00')}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.sot}`}>{fmtD(sot.aov)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.sot}`}>{fmtD(sotProfit)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.sot} border-r-2 border-blue-700`}>{fmtP(sotRoas*100)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtD(summarySpend)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmt(summaryConv)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtD(summaryRev)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtD(summaryCpa)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtD(summaryProfit)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtP(summaryRoas*100)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtD(summaryAov)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary}`}>{fmtP(allRev > 0 ? summaryRev/allRev*100 : NaN)}</td>
+        <td className={`px-1 text-xs text-right pr-2 ${colors.summary} border-r-2 border-blue-700`}>{fmtP(summarySpend > 0 ? 100 : NaN)}</td>
+        {CHANNELS.map(c => {
+          const cc = chCalc[c]
+          const col = colors[chColor[c]]
+          return [
+            <td key={c+'sp'} className={`px-1 ${col}`}>{inp(c,'spend','0.00')}</td>,
+            <td key={c+'co'} className={`px-1 ${col}`}>{inp(c,'conv','0')}</td>,
+            <td key={c+'re'} className={`px-1 ${col}`}>{inp(c,'rev','0.00')}</td>,
+            <td key={c+'cp'} className={`px-1 text-xs text-right pr-2 ${col}`}>{fmtD(cc.cpa)}</td>,
+            <td key={c+'pr'} className={`px-1 text-xs text-right pr-2 ${col}`}>{fmtD(cc.profit)}</td>,
+            <td key={c+'ro'} className={`px-1 text-xs text-right pr-2 ${col}`}>{fmtP(cc.roas*100)}</td>,
+            <td key={c+'av'} className={`px-1 text-xs text-right pr-2 ${col}`}>{fmtD(cc.aov)}</td>,
+            <td key={c+'rv'} className={`px-1 text-xs text-right pr-2 ${col}`}>{fmtP(allRev > 0 ? cc.rev/allRev*100 : NaN)}</td>,
+            <td key={c+'ps'} className={`px-1 text-xs text-right pr-2 ${col} border-r-2 border-gray-500`}>{fmtP(summarySpend > 0 ? cc.spend/summarySpend*100 : NaN)}</td>,
+          ]
+        })}
+        {EMAIL_CHANNELS.map(c => {
+          const ec = emailCalc[c]
+          return [
+            <td key={c+'co'} className={`px-1 ${colors.email}`}>{inp(c,'conv','0')}</td>,
+            <td key={c+'re'} className={`px-1 ${colors.email}`}>{inp(c,'rev','0.00')}</td>,
+            <td key={c+'rv'} className={`px-1 text-xs text-right pr-2 ${colors.email}`}>{fmtP(allRev > 0 ? ec.rev/allRev*100 : NaN)}</td>,
+          ]
+        })}
+      </tr>
+    )
+  }
+
+  function TotalRow({ label, tot, rowCls }) {
+    const { totSot, chCalc, emailCalc, summarySpend, summaryConv, summaryRev, summaryProfit, summaryCpa, summaryRoas, summaryAov } = tot
+    const allRev = summaryRev + totalEmailRev(emailCalc)
+    return (
+      <tr className={`border-t-2 border-blue-500 ${rowCls} text-xs`}>
+        <td className={`px-2 py-1.5 font-bold sticky left-0 z-10 ${rowCls} border-r border-gray-600`}>{label}</td>
+        <td className="px-1 text-right pr-2">{fmt(totSot.conv)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(totSot.rev)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(totSot.aov)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(totSot.profit)}</td>
+        <td className="px-1 text-right pr-2 border-r-2 border-blue-700">{fmtP(totSot.roas*100)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(summarySpend)}</td>
+        <td className="px-1 text-right pr-2">{fmt(summaryConv)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(summaryRev)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(summaryCpa)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(summaryProfit)}</td>
+        <td className="px-1 text-right pr-2">{fmtP(summaryRoas*100)}</td>
+        <td className="px-1 text-right pr-2">{fmtD(summaryAov)}</td>
+        <td className="px-1 text-right pr-2">{fmtP(allRev > 0 ? summaryRev/allRev*100 : NaN)}</td>
+        <td className="px-1 text-right pr-2 border-r-2 border-blue-700">{fmtP(100)}</td>
+        {CHANNELS.map(c => {
+          const cc = chCalc[c]
+          return [
+            <td key={c+'sp'} className="px-1 text-right pr-2">{fmtD(cc.spend)}</td>,
+            <td key={c+'co'} className="px-1 text-right pr-2">{fmt(cc.conv)}</td>,
+            <td key={c+'re'} className="px-1 text-right pr-2">{fmtD(cc.rev)}</td>,
+            <td key={c+'cp'} className="px-1 text-right pr-2">{fmtD(cc.cpa)}</td>,
+            <td key={c+'pr'} className="px-1 text-right pr-2">{fmtD(cc.profit)}</td>,
+            <td key={c+'ro'} className="px-1 text-right pr-2">{fmtP(cc.roas*100)}</td>,
+            <td key={c+'av'} className="px-1 text-right pr-2">{fmtD(cc.aov)}</td>,
+            <td key={c+'rv'} className="px-1 text-right pr-2">{fmtP(allRev > 0 ? cc.rev/allRev*100 : NaN)}</td>,
+            <td key={c+'ps'} className="px-1 text-right pr-2 border-r-2 border-gray-500">{fmtP(summarySpend > 0 ? cc.spend/summarySpend*100 : NaN)}</td>,
+          ]
+        })}
+        {EMAIL_CHANNELS.map(c => {
+          const ec = emailCalc[c]
+          return [
+            <td key={c+'co'} className="px-1 text-right pr-2">{fmt(ec.conv)}</td>,
+            <td key={c+'re'} className="px-1 text-right pr-2">{fmtD(ec.rev)}</td>,
+            <td key={c+'rv'} className="px-1 text-right pr-2">{fmtP(allRev > 0 ? ec.rev/allRev*100 : NaN)}</td>,
+          ]
+        })}
+      </tr>
+    )
+  }
+
+  const thCls = 'px-2 py-1.5 text-xs font-semibold text-center whitespace-nowrap border-b border-gray-600'
+
+  return (
+    <div className="min-h-screen bg-gray-950 text-gray-100 p-4">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h1 className="text-xl font-bold text-white mb-0.5">Sales Tracker</h1>
+          <p className="text-xs text-gray-400">Enter spend, conversions, and revenue. All other metrics calculate automatically.</p>
+        </div>
+        <div className="text-xs text-gray-500 text-right">
+          {saving ? <span className="text-yellow-400">Saving...</span> : lastSaved ? <span className="text-green-400">Saved {lastSaved}</span> : null}
+          <button onClick={() => { sessionStorage.removeItem('auth'); window.location.reload() }}
+            className="ml-4 text-gray-500 hover:text-gray-300 underline">Sign out</button>
+        </div>
+      </div>
+
+      {/* Monthly Total */}
+      <div className="mb-4 rounded-lg overflow-hidden border border-blue-700 shadow-lg shadow-blue-900/20">
+        <div className="bg-blue-900 px-4 py-2 text-sm font-bold text-blue-100">📅 Monthly Total</div>
+        <div className="overflow-x-auto">
+          <table className="text-xs border-collapse w-full">
+            <thead>
+              <tr>
+                <th className={`${thCls} ${colors.sotHeader} sticky left-0 z-10 w-16`}></th>
+                <th colSpan={5} className={`${thCls} ${colors.sotHeader} border-r-2 border-blue-700`}>Source of Truth (Website)</th>
+                <th colSpan={9} className={`${thCls} ${colors.summaryHeader} border-r-2 border-blue-700`}>Paid Channels Summary</th>
+                {CHANNELS.map(c => <th key={c} colSpan={9} className={`${thCls} ${colors[chColor[c]+'Header']} border-r-2 border-gray-500`}>{c}</th>)}
+                {EMAIL_CHANNELS.map(c => <th key={c} colSpan={3} className={`${thCls} ${colors.emailHeader}`}>{c}</th>)}
+              </tr>
+              <tr>
+                <th className={`${thCls} ${colors.sotHeader} sticky left-0 z-10`}></th>
+                {['Conv','Revenue','AOV','Profit','ROAS'].map((h,i) => <th key={h} className={`${thCls} ${colors.sotHeader} ${i===4?'border-r-2 border-blue-700':''}`}>{h}</th>)}
+                {['Spend','Conv','Revenue','CPA','Profit','ROAS','AOV','% Rev','% Spend'].map((h,i) => <th key={h+i} className={`${thCls} ${colors.summaryHeader} ${i===8?'border-r-2 border-blue-700':''}`}>{h}</th>)}
+                {CHANNELS.map(c => ['Spend','Conv','Revenue','CPA','Profit','ROAS','AOV','% Rev','% Spend'].map((h,i) => <th key={c+h+i} className={`${thCls} ${colors[chColor[c]+'Header']} ${i===8?'border-r-2 border-gray-500':''}`}>{h}</th>))}
+                {EMAIL_CHANNELS.map(c => ['Conv','Revenue','% Rev'].map((h,i) => <th key={c+h+i} className={`${thCls} ${colors.emailHeader}`}>{h}</th>))}
+              </tr>
+            </thead>
+            <tbody>
+              <TotalRow label="MTD" tot={monthly} rowCls={colors.monthTotal} />
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Week Tabs */}
+      <div className="flex gap-2 mb-3">
+        {WEEKS.map(w => (
+          <button key={w} onClick={() => setActiveWeek(w)}
+            className={`px-4 py-1.5 rounded text-sm font-medium transition-colors ${activeWeek === w ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}>
+            Week {w}
+          </button>
+        ))}
+      </div>
+
+      {/* Weekly Table */}
+      <div className="rounded-lg overflow-hidden border border-gray-700 shadow-lg">
+        <div className="overflow-x-auto">
+          <table className="text-xs border-collapse w-full">
+            <thead>
+              <tr>
+                <th className={`${thCls} ${colors.sotHeader} sticky left-0 z-10 w-16`}></th>
+                <th colSpan={5} className={`${thCls} ${colors.sotHeader} border-r-2 border-blue-700`}>Source of Truth (Website)</th>
+                <th colSpan={9} className={`${thCls} ${colors.summaryHeader} border-r-2 border-blue-700`}>Paid Channels Summary</th>
+                {CHANNELS.map(c => <th key={c} colSpan={9} className={`${thCls} ${colors[chColor[c]+'Header']} border-r-2 border-gray-500`}>{c}</th>)}
+                {EMAIL_CHANNELS.map(c => <th key={c} colSpan={3} className={`${thCls} ${colors.emailHeader}`}>{c}</th>)}
+              </tr>
+              <tr>
+                <th className={`${thCls} ${colors.sotHeader} sticky left-0 z-10`}>Day</th>
+                {['Conv','Revenue','AOV','Profit','ROAS'].map((h,i) => <th key={h} className={`${thCls} ${colors.sotHeader} ${i===4?'border-r-2 border-blue-700':''}`}>{h}</th>)}
+                {['Spend','Conv','Revenue','CPA','Profit','ROAS','AOV','% Rev','% Spend'].map((h,i) => <th key={h+i} className={`${thCls} ${colors.summaryHeader} ${i===8?'border-r-2 border-blue-700':''}`}>{h}</th>)}
+                {CHANNELS.map(c => ['Spend','Conv','Revenue','CPA','Profit','ROAS','AOV','% Rev','% Spend'].map((h,i) => <th key={c+h+i} className={`${thCls} ${colors[chColor[c]+'Header']} ${i===8?'border-r-2 border-gray-500':''}`}>{h}</th>))}
+                {EMAIL_CHANNELS.map(c => ['Conv','Revenue','% Rev'].map((h,i) => <th key={c+h+i} className={`${thCls} ${colors.emailHeader}`}>{h}</th>))}
+              </tr>
+            </thead>
+            <tbody>
+              {DAYS.map(day => <DayRow key={day} week={activeWeek} day={day} />)}
+              <TotalRow label={`W${activeWeek} Total`} tot={weekly} rowCls={colors.weekTotal} />
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
